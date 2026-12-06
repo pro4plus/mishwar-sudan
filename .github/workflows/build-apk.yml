@@ -24,7 +24,7 @@ jobs:
           echo "$CT/bin" >> $GITHUB_PATH
           echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
           ls /usr/local/lib/android/sdk/
-          
+
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses
@@ -34,14 +34,16 @@ jobs:
         uses: chickensoft-games/setup-godot@v2
         with:
           version: 4.3.0-stable
+          use-dotnet: false
 
       - name: Install Godot export templates
         run: |
-          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable ~/.local/share/godot/export_templates/4.3.stable.mono
           curl -sL -o /tmp/godot-templates.tpz https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
           unzip -q /tmp/godot-templates.tpz -d /tmp/godot-templates
-          mv /tmp/godot-templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
-          ls ~/.local/share/godot/export_templates/4.3.stable/ | grep android
+          cp -r /tmp/godot-templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          cp -r /tmp/godot-templates/templates/* ~/.local/share/godot/export_templates/4.3.stable.mono/
+          ls ~/.local/share/godot/export_templates/4.3.stable.mono/ | grep android
 
       - name: Generate debug keystore
         run: keytool -genkey -v -keystore /tmp/debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
@@ -52,15 +54,15 @@ jobs:
           cat > ~/.config/godot/editor_settings-4.3.xml <<EOF
           <?xml version="1.0" encoding="UTF-8" ?>
           <resource type="EditorSettings" version="5">
-          	<export>
-          		<android>
-          			<android_sdk_path>$ANDROID_HOME</android_sdk_path>
-          			<debug_keystore>/tmp/debug.keystore</debug_keystore>
-          			<debug_keystore_user>androiddebugkey</debug_keystore_user>
-          			<debug_keystore_pass>android</debug_keystore_pass>
-          			<java_sdk_path>$JAVA_HOME</java_sdk_path>
-          		</android>
-          	</export>
+            <export>
+              <android>
+                <android_sdk_path>$ANDROID_HOME</android_sdk_path>
+                <debug_keystore>/tmp/debug.keystore</debug_keystore>
+                <debug_keystore_user>androiddebugkey</debug_keystore_user>
+                <debug_keystore_pass>android</debug_keystore_pass>
+                <java_sdk_path>$JAVA_HOME</java_sdk_path>
+              </android>
+            </export>
           </resource>
           EOF
           cat ~/.config/godot/editor_settings-4.3.xml
