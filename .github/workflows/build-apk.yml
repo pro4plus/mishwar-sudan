@@ -15,6 +15,9 @@ jobs:
       - name: Import project
         run: godot --headless --path . --import
 
+      - name: Show export presets
+        run: ls -la && grep "name=" export_presets.cfg
+
       - name: Export debug APK
         run: godot --headless --path . --export-debug "Android" ./mishwar-sudan-debug.apk
 
