@@ -137,8 +137,62 @@ func _ready() -> void:
 	_land_player = _make_player(CRASH_STREAM, -18.0)
 	_gameover_player = _make_player(GAMEOVER_STREAM, -6.0)
 	_lowfuel_player = _make_player(LOWFUEL_STREAM, -10.0)
+	_make_synth()
 	_apply_bus_volume()
 	print("[AUDIO] ready muted=%s volume=%.2f" % [str(muted), volume])
+
+
+# ---- Synth engine (replaces the 2 s looped WAV): saw + square an octave
+# lower, low-pass filtered, with RPM driven by speed and gear shifts, like
+# the browser prototype. Generated live through AudioStreamGenerator.
+const SYNTH_RATE := 22050.0
+var _synth_player: AudioStreamPlayer
+var _synth_pb: AudioStreamGeneratorPlayback
+var _ph1 := 0.0
+var _ph2 := 0.0
+var _lfo := 0.0
+var _lp := 0.0
+var _f_cur := 60.0
+var _cut_cur := 600.0
+var _gain_cur := 0.0
+
+func _make_synth() -> void:
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = SYNTH_RATE
+	gen.buffer_length = 0.12
+	_synth_player = AudioStreamPlayer.new()
+	_synth_player.stream = gen
+	_synth_player.volume_db = -4.0
+	_synth_player.bus = "Master"
+	add_child(_synth_player)
+
+func _synth_fill(f_new: float, cut_new: float, gain_new: float, delta: float) -> void:
+	if _synth_pb == null:
+		return
+	var n: int = _synth_pb.get_frames_available()
+	if n <= 0:
+		return
+	var k: float = minf(1.0, delta * 18.0)
+	var f0: float = _f_cur
+	var g0: float = _gain_cur
+	_f_cur += (f_new - _f_cur) * k
+	_gain_cur += (gain_new - _gain_cur) * k
+	_cut_cur += (cut_new - _cut_cur) * k
+	var a: float = 1.0 - exp(-TAU * _cut_cur / SYNTH_RATE)
+	var buf := PackedVector2Array()
+	buf.resize(n)
+	for i in n:
+		var t: float = float(i) / float(n)
+		var f: float = lerpf(f0, _f_cur, t)
+		_lfo = fposmod(_lfo + 11.0 / SYNTH_RATE, 1.0)
+		var f1: float = f + 4.0 * sin(TAU * _lfo) # rough idle lope
+		_ph1 = fposmod(_ph1 + f1 / SYNTH_RATE, 1.0)
+		_ph2 = fposmod(_ph2 + f1 * 0.5 / SYNTH_RATE, 1.0)
+		var x: float = 0.5 * (_ph1 * 2.0 - 1.0) + 0.5 * (1.0 if _ph2 < 0.5 else -1.0)
+		_lp += a * (x - _lp)
+		var o: float = _lp * lerpf(g0, _gain_cur, t)
+		buf[i] = Vector2(o, o)
+	_synth_pb.push_buffer(buf)
 
 
 func _make_player(stream_path: String, vol_db: float) -> AudioStreamPlayer:
@@ -232,20 +286,27 @@ func update_engine(speed_frac: float, gas: bool, enabled: bool, delta: float) ->
 		_stop_engine_player()
 		return
 	_engine_wanted = true
-	if _engine_player == null:
+	if _synth_player == null:
 		return
-	var pitch: float = _engine_base_pitch * (0.88 + 0.45 * clampf(speed_frac, 0.0, 1.0))
-	if gas:
-		pitch *= 1.06
-	_engine_player.pitch_scale = pitch
-	_engine_player.volume_db = lerpf(-20.0, -9.0, clampf(speed_frac, 0.0, 1.0)) \
-		+ (1.5 if gas else 0.0)
-	if not _engine_player.playing:
-		_engine_player.play()
+	if not _synth_player.playing:
+		_synth_player.play()
+		_synth_pb = _synth_player.get_stream_playback()
+		_gain_cur = 0.0
 		if not _engine_started_logged:
 			_engine_started_logged = true
-			print("[AUDIO] engine started vehicle=%s class=%s stream=%s base_pitch=%.2f pitch=%.2f vol_db=%.1f" % [
-				_engine_vehicle, _engine_class, _engine_stream_path, _engine_base_pitch, pitch, _engine_player.volume_db])
+			print("[AUDIO] synth engine started vehicle=%s base_pitch=%.2f" % [_engine_vehicle, _engine_base_pitch])
+	# RPM model: 4 gears; rpm climbs inside each gear and drops at the shift.
+	var sp: float = clampf(speed_frac, 0.0, 1.0)
+	var gears := 4
+	var gi: int = mini(gears - 1, int(sp * float(gears) * 0.999))
+	var ph: float = sp * float(gears) - float(gi)
+	var rpm: float = 0.2 + 0.55 * ph + (0.22 if gas else 0.0)
+	if sp < 0.03:
+		rpm = 0.55 if gas else 0.2
+	var f: float = (36.0 + rpm * 115.0 + float(gi) * 5.0) * _engine_base_pitch
+	var cut: float = 350.0 + rpm * 900.0 + (700.0 if gas else 0.0)
+	var g: float = (0.05 + 0.07 * rpm + (0.05 if gas else 0.0)) * 2.0
+	_synth_fill(f, cut, g, delta)
 
 
 func stop_engine() -> void:
@@ -284,13 +345,16 @@ func release_streams() -> void:
 
 
 func _stop_engine_player() -> void:
+	if _synth_player != null and _synth_player.playing:
+		_synth_player.stop()
+	_synth_pb = null
 	if _engine_player != null and _engine_player.playing:
 		_engine_player.stop()
 	_engine_started_logged = false
 
 
 func engine_playing() -> bool:
-	return _engine_player != null and _engine_player.playing and not muted
+	return _synth_player != null and _synth_player.playing and not muted
 
 
 func engine_pitch() -> float:
