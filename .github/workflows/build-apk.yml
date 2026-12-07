@@ -2,8 +2,6 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [port-v2]
 
 jobs:
   build-apk:
@@ -47,8 +45,13 @@ jobs:
         run: |
           godot --headless --path . --export-debug "Android" mishwar-sudan-debug.apk
           ls -la
-      - name: Generate debug keystore
-        run: keytool -genkey -v -keystore /tmp/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Restore persistent debug keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -z "$ANDROID_DEBUG_KEYSTORE" ]; then echo "ERROR: ANDROID_DEBUG_KEYSTORE secret is empty or missing" >&2; exit 1; fi
+          echo "$ANDROID_DEBUG_KEYSTORE" | base64 -d > /tmp/debug.keystore
+          ls -la /tmp/debug.keystore
       - name: Sign the APK
         run: /usr/local/lib/android/sdk/build-tools/34.0.0/apksigner sign --ks /tmp/debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out mishwar-sudan-debug-signed.apk mishwar-sudan-debug.apk && mv mishwar-sudan-debug-signed.apk mishwar-sudan-debug.apk
       - name: Upload APK artifact
